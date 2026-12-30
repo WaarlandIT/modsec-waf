@@ -105,7 +105,8 @@ Ways to use the WAF without changing code:
 - **Extra per-site config:** put your own `sites/<name>.conf` next to the
   compose file (mounted read-only at `/etc/nginx/sites`, included by
   `conf.d/default.conf`) to add TLS listeners, multiple hosts or a redirect.
-  For a full multi-site TLS proxy see §5 and `examples/revproxy/`.
+  For a full multi-site TLS proxy see §5 and `examples/revproxy/`, and for
+  the step-by-step to add one more website see "Adding another website" in §5.
 
 ## 5. Use as a TLS reverse proxy for several sites
 
@@ -175,6 +176,125 @@ done
 curl -s -o /dev/null -w 'http %{http_code} -> %{redirect_url}\n' http://example.com/
 curl -s -o /dev/null -w 'block %{http_code}\n' 'https://example.com/?q=1%27%20or%20%271%27=%271'
 ```
+
+### Adding another website
+
+One `sites/<name>.conf` per site — do not append hosts to an existing file.
+Each file is included independently, so a second site is a second file (and a
+second `map` variable name; two files declaring `$conn_upgrade` make `nginx -t`
+fail with `duplicate variable`).
+
+On the WAF host (`/opt/waf-prod`), for a new host `new.example.com` proxied to
+an upstream at `10.0.0.20:8000`:
+
+1. **DNS first.** Point `new.example.com` at the WAF host before requesting a
+   certificate; certbot's HTTP-01 challenge needs the name to resolve there.
+
+2. **Ask for the certificate** with the webroot authenticator, so the
+   challenge is served through the WAF (the running stack already serves
+   `/.well-known/acme-challenge/` from `/var/www/acme`):
+
+   ```bash
+   certbot certonly --webroot -w /var/www/acme -d new.example.com
+   ```
+
+3. **Add `sites/new.example.com.conf`** with two blocks — a `listen 8080`
+   block (ACME webroot + 301) and a `listen 4443 ssl` block (TLS, WAF, proxy).
+   Copy the shape from `examples/revproxy/sites/default.conf` and change the
+   hostnames, the `map` variable name and the `proxy_pass` upstream:
+
+   ```nginx
+   map $http_upgrade $new_example_conn_upgrade {
+       default upgrade;
+       ''      close;
+   }
+
+   server {
+       listen 8080;
+       server_name new.example.com;
+
+       location /.well-known/acme-challenge/ { root /var/www/acme; }
+       location / { return 301 https://$host$request_uri; }
+   }
+
+   server {
+       listen 4443 ssl;
+       server_name new.example.com;
+       server_tokens off;
+
+       ssl_certificate     /etc/nginx/tls/new.example.com.fullchain.pem;
+       ssl_certificate_key /etc/nginx/tls/new.example.com.privkey.pem;
+       ssl_session_timeout 1d;
+       ssl_session_cache shared:MozSSL:10m;
+       ssl_session_tickets off;
+       ssl_protocols TLSv1.2 TLSv1.3;
+       ssl_prefer_server_ciphers off;
+
+       more_set_headers "Strict-Transport-Security: max-age=31536000; includeSubDomains";
+
+       location / {
+           proxy_http_version 1.1;
+           proxy_set_header Host $host;
+           proxy_set_header X-Real-IP $remote_addr;
+           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+           proxy_set_header X-Forwarded-Proto $scheme;
+           proxy_set_header Upgrade $http_upgrade;
+           proxy_set_header Connection $new_example_conn_upgrade;
+           proxy_pass http://10.0.0.20:8000;
+       }
+   }
+   ```
+
+   Keep the file's server names exact and only on 8080 for the http block —
+   the repo's own `conf.d/default.conf` is the `default_server` on 8080 and
+   will otherwise answer for the host (502). Never add `listen 80`/`443`
+   here: the container runs unprivileged on 8080/4443.
+
+4. **Install the certificates** into `tls/` with the permissions nginx in
+   the container needs:
+
+   ```bash
+   SRC=/etc/letsencrypt/live/new.example.com
+   install -m 644 "$SRC/fullchain.pem" tls/new.example.com.fullchain.pem
+   install -m 640 -g 101 "$SRC/privkey.pem" tls/new.example.com.privkey.pem
+   ```
+
+   (Per-site file names keep each site's certificate separate; the example
+   `default.conf` uses the shared `tls/fullchain.pem` — either works as long
+   as the file named in the server block exists.)
+
+5. **Test and reload** in the running container:
+
+   ```bash
+   docker exec waf-prod-waf-nginx-1 nginx -t
+   docker exec waf-prod-waf-nginx-1 nginx -s reload
+   ```
+
+   A `duplicate default server` or `duplicate variable` error means a second
+   file re-declared the catch-all or the same `map` name — rename the
+   variable / keep the catch-all in exactly one file. Because the stack is
+   fail-closed at start, a container that has not yet completed its first sync
+   keeps retrying; after fixing a certificate or config problem restart it
+   (`docker compose restart`) so the first sync can succeed.
+
+6. **Extend renewal** — add the new name to the certbot renewal config for
+   that certificate (or request a certificate per host) and make the deploy
+   hook copy this site's files too, then `certbot renew --dry-run`.
+
+7. **Verify from outside:**
+
+   ```bash
+   curl -s -o /dev/null -w 'https %{http_code}\n' https://new.example.com/
+   curl -s -o /dev/null -w 'http  %{http_code} -> %{redirect_url}\n' http://new.example.com/
+   curl -s -o /dev/null -w 'block %{http_code}\n' 'https://new.example.com/?q=1%27%20or%20%271%27=%271'
+   ```
+
+   Expect 200, 301 and 403. If the new host answers 404, its `server_name`
+   did not match (falling through to the `_` catch-all); if it answers 502,
+   the `proxy_pass` upstream is not reachable from inside the container.
+
+Removing a site is the reverse: delete its `sites/<name>.conf`, run
+`nginx -t` and reload, and drop the certificate when it is no longer needed.
 
 ### Certificate renewal
 
