@@ -1,6 +1,11 @@
 # Site template: WAF reverse proxy for one site (FR-6, FR-15).
 # Per site: set BACKEND (upstream URL) and SERVER_NAME in the environment;
 # without BACKEND the / route answers 502 via nginx upstream resolution.
+# Extra per-site server blocks go in ./sites (mounted at /etc/nginx/sites);
+# the include below picks them up, so sites/*.conf can add TLS listeners,
+# multiple hosts or a redirect on top of this default server (FR-15).
+include /etc/nginx/sites/*.conf;
+
 server {
     listen 8080 default_server;
     server_name ${SERVER_NAME};
