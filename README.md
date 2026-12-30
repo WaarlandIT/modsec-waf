@@ -9,6 +9,8 @@ consumes the ruleset published by
 [waf-rules](https://github.com/WaarlandIT/waf-rules), where an agent generates
 one `SecRule` per CVE and a JSON testcase per rule.
 
+Installation and usage: see [INSTALL.md](INSTALL.md) (install, point the WAF at your site, verify blocking, configuration, operations, tests, troubleshooting).
+
 ## Quick start
 
 ```bash
