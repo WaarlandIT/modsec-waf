@@ -1,0 +1,31 @@
+# Production example: WAF reverse proxy terminating TLS for several sites.
+#
+#   docker compose up -d --build
+#
+# Ports 80/443 on the host map to the container's unprivileged 8080/4443
+# (the nginx worker runs as uid 101 and cannot bind low ports). TLS certs are
+# read from ./tls, the ACME webroot is /var/www/acme on the host.
+services:
+  waf-nginx:
+    build: ../..
+    image: modsec-waf:local
+    restart: unless-stopped
+    ports:
+      - "80:8080"
+      - "443:4443"
+    volumes:
+      - waf-state:/var/lib/waf
+      - ./sites:/etc/nginx/sites:ro
+      - ./tls:/etc/nginx/tls:ro
+      - /var/www/acme:/var/www/acme:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null",
+             "--header", "Host: example.com",
+             "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+volumes:
+  waf-state:

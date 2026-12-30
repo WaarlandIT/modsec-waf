@@ -102,11 +102,99 @@ Ways to use the WAF without changing code:
   nginx log for what would have been blocked, then switch to `On`.
 - **Own ruleset:** set `WAF_RULES_URL` to any tarball with the same
   `rules/CVE-*.conf` + `tests/CVE-*.json` layout (for example your own fork).
-- **Extra per-site config:** mount your own nginx snippets into the container
-  (the compose file mounts `./sites` read-only at `/etc/nginx/sites`), and
-  include them from a server template if you need them.
+- **Extra per-site config:** put your own `sites/<name>.conf` next to the
+  compose file (mounted read-only at `/etc/nginx/sites`, included by
+  `conf.d/default.conf`) to add TLS listeners, multiple hosts or a redirect.
+  For a full multi-site TLS proxy see §5 and `examples/revproxy/`.
 
-## 5. Operations
+## 5. Use as a TLS reverse proxy for several sites
+
+A complete worked example lives in `examples/revproxy/`:
+
+```
+examples/revproxy/
+  docker-compose.yaml   publishes 80:8080 and 443:4443, mounts sites/ and tls/
+  sites/default.conf    one server block per host: TLS, WAF, proxy to upstream
+```
+
+Copy it next to your own site configs, replace the hostnames and upstreams,
+and put the certificate files in `tls/`:
+
+```bash
+mkdir -p /opt/waf-prod/{sites,tls}
+cp examples/revproxy/docker-compose.yaml /opt/waf-prod/
+cp examples/revproxy/sites/default.conf  /opt/waf-prod/sites/
+install -m 644 fullchain.pem /opt/waf-prod/tls/fullchain.pem
+install -m 600 privkey.pem   /opt/waf-prod/tls/privkey.pem
+mkdir -p /var/www/acme/.well-known/acme-challenge
+cd /opt/waf-prod && docker compose up -d --build
+```
+
+There are four things to get right:
+
+1. **Container ports are unprivileged.** nginx runs as uid 101 and cannot bind
+   80/443, so the site configs `listen 8080` (http) and `listen 4443 ssl`
+   (https) while compose publishes `80:8080` and `443:4443`. Do not put
+   `listen 80`/`listen 443` in `sites/*.conf` — the container will fail to
+   start or the port will simply not be reachable.
+2. **Give every host an exact `server_name` on 8080.** The repo's
+   `conf.d/default.conf` is a `default_server` on 8080 with `proxy_pass
+   $BACKEND`; a request to a host only handled on 443 falls back to it and
+   answers 502. List all hostnames on the 8080 block (ACME webroot + 301) so
+   nginx picks that block.
+3. **Catch-all for unknown hosts.** Keep the `listen 4443 ssl default_server`
+   block with `server_name _` returning 404 (and `/healthz` 200); otherwise an
+   unknown Host gets the first site in the config. Note nginx allows only one
+   `default_server` per address:port — two `listen 8080 default_server`
+   blocks make `nginx -t` fail with `duplicate default server`.
+4. **ACME challenge must stay on http.** `/.well-known/acme-challenge/` is
+   served from `/var/www/acme` on 8080 and must not be redirected. On the host
+   that directory is the certbot webroot.
+
+Verify from outside:
+
+```bash
+for h in example.com www.example.com; do
+  printf '%-24s %s\n' "$h" "$(curl -s -o /dev/null -w '%{http_code}' https://$h/)"
+done
+curl -s -o /dev/null -w 'http %{http_code} -> %{redirect_url}\n' http://example.com/
+curl -s -o /dev/null -w 'block %{http_code}\n' 'https://example.com/?q=1%27%20or%20%271%27=%271'
+```
+
+### Certificate renewal
+
+The proxy does not renew certificates itself; on the host, certbot renews into
+`/opt/waf-prod/tls` and reloads nginx. Use the webroot authenticator so the
+challenge goes through the WAF instead of competing with it for port 80:
+
+```ini
+# /etc/letsencrypt/renewal/example.com.conf
+[renewalparams]
+authenticator = webroot
+webroot_path = /var/www/acme,
+```
+
+and a deploy hook, e.g.
+`/etc/letsencrypt/renewal-hooks/deploy/10-waf-prod-nginx.sh`:
+
+```sh
+#!/bin/sh
+set -e
+SRC=/etc/letsencrypt/live/example.com
+DST=/opt/waf-prod/tls
+install -m 644 "$SRC/fullchain.pem" "$DST/fullchain.pem"
+install -m 600 "$SRC/privkey.pem"   "$DST/privkey.pem"
+docker exec waf-prod-waf-nginx-1 nginx -t
+docker exec waf-prod-waf-nginx-1 nginx -s reload
+```
+
+Do not leave a `pre`-hook that stops the old proxy and a `post` hook that
+starts it again: with the WAF on 80 the challenge is served by the WAF, and a
+standalone authenticator will fail to bind port 80. Test with
+`certbot renew --dry-run` — it must show every hostname succeeding and
+`skipping deploy hook command` (dry run does not run the hook).
+
+## 6. Operations
 
 ```bash
 docker compose logs -f waf-nginx                 # sync + nginx output
@@ -131,7 +219,7 @@ docker compose up -d --build
 The `waf-state` volume survives that, so the loaded ruleset and `status.json`
 are kept.
 
-## 6. Tests
+## 7. Tests
 
 ```bash
 ./scripts/check.sh        # unit + config tests, no Docker required
@@ -144,7 +232,7 @@ server (no GitHub access is needed) and asserts that a malicious request gets
 is rejected with the previous one kept live, and a fresh volume stays closed
 until the first sync succeeds.
 
-## 7. Troubleshooting
+## 8. Troubleshooting
 
 | symptom | cause | fix |
 |---|---|---|
@@ -155,7 +243,7 @@ until the first sync succeeds.
 | everything gets 403 from `127.0.0.1` | CVE ruleset blocks localhost/IP Host headers | send `-H 'Host: example.com'` or the site's real name |
 | everything gets 403 for a real name | a rule is too broad | set `MODSEC_RULE_ENGINE=DetectionOnly` to confirm, then narrow via `./sites` or your own ruleset |
 
-## 8. Uninstall
+## 9. Uninstall
 
 ```bash
 docker compose down            # keeps the waf-state volume
