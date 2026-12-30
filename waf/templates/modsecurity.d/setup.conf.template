@@ -1,0 +1,19 @@
+# ModSecurity setup for the WAF: CRS v4 at paranoia level 1, blocking.
+# This file is copied to /etc/modsecurity.d/setup.conf by the image hook and
+# referenced from the http block via `modsecurity_rules_file`.
+#
+# Rule sources, in order:
+#   1. modsecurity.conf      - engine + parser directives (image, env driven)
+#   2. modsecurity-override  - local overrides (empty by default)
+#   3. crs-setup.conf        - CRS v4 setup, paranoia level from env
+#   4. CRS rules             - OWASP core ruleset (shipped with the image)
+#   5. waf-rules             - agent rules synced from GitHub (per-CVE confs)
+
+Include /etc/modsecurity.d/modsecurity.conf
+Include /etc/modsecurity.d/modsecurity-override.conf
+
+Include /etc/modsecurity.d/owasp-crs/crs-setup.conf
+Include /etc/modsecurity.d/owasp-crs/rules/*.conf
+
+# Agent-generated rules (synced tree, FR-8 + FR-12).
+Include /var/lib/waf/rules/rules/*.conf

@@ -1,0 +1,45 @@
+# WAF docker-compose block (FR-1, FR-6, FR-15).
+#
+#   waf-nginx    nginx + ModSecurity, pulls the ruleset from GitHub hourly
+#   waf-backend  echo backend so the block runs standalone (demo upstream)
+#
+# Per site: copy .env.example to .env, set BACKEND to your upstream URL (or
+# leave the default to the bundled echo backend) and bring the block up.
+# Extra per-site configuration goes into ./sites, mounted at /etc/nginx/sites.
+services:
+  waf-nginx:
+    build: .
+    image: modsec-waf:local
+    restart: unless-stopped
+    depends_on:
+      - waf-backend
+    ports:
+      - "${WAF_HTTP_PORT:-8080}:8080"
+    environment:
+      BACKEND: "${BACKEND:-http://waf-backend:8080}"
+      SERVER_NAME: "${SERVER_NAME:-_}"
+      WAF_RULES_URL: "${WAF_RULES_URL:-https://codeload.github.com/WaarlandIT/waf-rules/tar.gz/refs/heads/main}"
+      WAF_INTERVAL_SECONDS: "${WAF_INTERVAL_SECONDS:-3600}"
+      BLOCKING_PARANOIA: "${BLOCKING_PARANOIA:-1}"
+      DETECTION_PARANOIA: "${DETECTION_PARANOIA:-1}"
+      MODSEC_RULE_ENGINE: "${MODSEC_RULE_ENGINE:-On}"
+    volumes:
+      - waf-state:/var/lib/waf
+      - ./sites:/etc/nginx/sites:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+  # Demo upstream (echo): answers every request with a fixed body.
+  waf-backend:
+    image: hashicorp/http-echo:1.0
+    command: ["-listen=:8080", "-text=waf-echo"]
+    restart: unless-stopped
+    expose:
+      - "8080"
+
+volumes:
+  waf-state:
