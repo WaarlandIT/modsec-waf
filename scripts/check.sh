@@ -4,8 +4,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-echo "== spec check =="
-python3 scripts/check_specs.py
+# SDD documents live in the development repo only; the public release tree has
+# no .specs/ (internal process docs, not needed to run or build the WAF). Skip
+# the spec gate there instead of failing on every public checkout.
+if [ -d .specs ]; then
+  echo "== spec check =="
+  python3 scripts/check_specs.py
+else
+  echo "== spec check == skipped (no .specs/ in this tree)"
+fi
 
 # The project's own suite. Runs as soon as a feature adds tests (docs/stack.md).
 if find tests -name 'test_*.py' -print -quit 2>/dev/null | grep -q .; then
