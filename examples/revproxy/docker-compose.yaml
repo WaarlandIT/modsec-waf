@@ -1,13 +1,19 @@
 # Production example: WAF reverse proxy terminating TLS for several sites.
 #
-#   docker compose up -d --build
+# Layout (see INSTALL.md §5):
+#   /opt/waf-prod/                 <- git clone of this repo's examples/revproxy?
+# The build context must point at the repo checkout; keep the checkout in
+# ./src or clone the repo right here next to this file:
+#
+#   git clone https://github.com/WaarlandIT/modsec-waf.git src
+#   cp -r src/examples/revproxy/{docker-compose.yaml,sites} .
 #
 # Ports 80/443 on the host map to the container's unprivileged 8080/4443
 # (the nginx worker runs as uid 101 and cannot bind low ports). TLS certs are
 # read from ./tls, the ACME webroot is /var/www/acme on the host.
 services:
   waf-nginx:
-    build: ../..
+    build: ./src
     image: modsec-waf:local
     restart: unless-stopped
     ports:

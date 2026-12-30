@@ -122,13 +122,20 @@ and put the certificate files in `tls/`:
 
 ```bash
 mkdir -p /opt/waf-prod/{sites,tls}
-cp examples/revproxy/docker-compose.yaml /opt/waf-prod/
-cp examples/revproxy/sites/default.conf  /opt/waf-prod/sites/
-install -m 644 fullchain.pem /opt/waf-prod/tls/fullchain.pem
-install -m 600 privkey.pem   /opt/waf-prod/tls/privkey.pem
+cd /opt/waf-prod
+git clone https://github.com/WaarlandIT/modsec-waf.git src
+cp src/examples/revproxy/docker-compose.yaml .
+cp src/examples/revproxy/sites/default.conf  sites/
+install -m 644 fullchain.pem tls/fullchain.pem
+install -m 600 privkey.pem   tls/privkey.pem
 mkdir -p /var/www/acme/.well-known/acme-challenge
-cd /opt/waf-prod && docker compose up -d --build
+docker compose up -d --build
 ```
+
+The example compose builds from `./src` (the repo checkout) and mounts
+`sites/`, `tls/` and `/var/www/acme` read-only. Running it under another
+project name (`docker compose -p waf-test ...`) keeps it apart from an
+existing stack on the same host.
 
 There are four things to get right:
 
