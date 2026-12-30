@@ -28,9 +28,15 @@ seconds, then check:
 
 ```bash
 curl -sf http://127.0.0.1:8080/healthz && echo "WAF is up"
-curl -s  http://127.0.0.1:8080/ && echo            # -> waf-echo (demo upstream)
+curl -s -H 'Host: example.com' http://127.0.0.1:8080/ && echo   # -> waf-echo (demo upstream)
 docker compose exec waf-nginx cat /var/lib/waf/status.json
 ```
+
+Send a real hostname in the `Host` header (as above), not `127.0.0.1`. The
+CVE ruleset blocks localhost/IP Host headers (DNS-rebinding mitigation), so a
+bare `curl http://127.0.0.1:8080/` is answered with 403 — that is the WAF
+working, not an error. Put the public name in `SERVER_NAME` and browse to that
+name in production.
 
 `status.json` must show `"last_result": "loaded"` and a non-empty
 `ruleset_hash`. If it shows `rejected` or `fetch_failed`, look at
@@ -61,11 +67,12 @@ client.
 A query that the ruleset flags must return 403:
 
 ```bash
-curl -s -o /dev/null -w "%{http_code}\n" \
+curl -s -o /dev/null -w "%{http_code}\n" -H 'Host: example.com' \
   "http://127.0.0.1:8080/?id=1%20UNION%20SELECT%20password%20FROM%20users"
 # 403
 
-curl -s -o /dev/null -w "%{http_code}\n" "http://127.0.0.1:8080/hello"
+curl -s -o /dev/null -w "%{http_code}\n" -H 'Host: example.com' \
+  "http://127.0.0.1:8080/hello"
 # 200
 ```
 
@@ -145,7 +152,8 @@ until the first sync succeeds.
 | `/healthz` refuses for >1 minute | first sync still running or failed | `docker compose logs waf-nginx`, check `status.json` |
 | `last_result: rejected` | ruleset failed validation (`nginx -t`) | previous ruleset is still live; read `last_error`, or set `WAF_RULES_URL` to a known-good set |
 | `last_result: fetch_failed` | GitHub unreachable from the host | test `curl -I https://codeload.github.com/WaarlandIT/waf-rules/tar.gz/refs/heads/main`; proxy/DNS on the Docker host |
-| everything gets 403 | a rule is too broad | set `MODSEC_RULE_ENGINE=DetectionOnly` to confirm, then narrow via `./sites` or your own ruleset |
+| everything gets 403 from `127.0.0.1` | CVE ruleset blocks localhost/IP Host headers | send `-H 'Host: example.com'` or the site's real name |
+| everything gets 403 for a real name | a rule is too broad | set `MODSEC_RULE_ENGINE=DetectionOnly` to confirm, then narrow via `./sites` or your own ruleset |
 
 ## 8. Uninstall
 
