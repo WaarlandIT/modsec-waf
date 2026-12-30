@@ -257,6 +257,7 @@ until the first sync succeeds.
 | `last_result: fetch_failed` | GitHub unreachable from the host | test `curl -I https://codeload.github.com/WaarlandIT/waf-rules/tar.gz/refs/heads/main`; proxy/DNS on the Docker host |
 | everything gets 403 from `127.0.0.1` | CVE ruleset blocks localhost/IP Host headers | send `-H 'Host: example.com'` or the site's real name |
 | everything gets 403 for a real name | a rule is too broad | set `MODSEC_RULE_ENGINE=DetectionOnly` to confirm, then narrow via `./sites` or your own ruleset |
+| every visitor 403 after a ruleset sync, a benign query 403s | an upstream CVE rule in `waf-rules` matches ordinary traffic (raw header/URI quote ladders, content-type extension deny-lists, quote in a query value) | read `docker logs` for the rule id/file that matched; fix or drop the rule in `waf-rules` — its validator now rejects such rules (FR-12..FR-14), or pin `WAF_RULES_REF` to a known-good commit |
 
 ## 9. Uninstall
 
