@@ -127,7 +127,7 @@ git clone https://github.com/WaarlandIT/modsec-waf.git src
 cp src/examples/revproxy/docker-compose.yaml .
 cp src/examples/revproxy/sites/default.conf  sites/
 install -m 644 fullchain.pem tls/fullchain.pem
-install -m 600 privkey.pem   tls/privkey.pem
+install -m 640 -g 101 privkey.pem   tls/privkey.pem
 mkdir -p /var/www/acme/.well-known/acme-challenge
 docker compose up -d --build
 ```
@@ -136,6 +136,14 @@ The example compose builds from `./src` (the repo checkout) and mounts
 `sites/`, `tls/` and `/var/www/acme` read-only. Running it under another
 project name (`docker compose -p waf-test ...`) keeps it apart from an
 existing stack on the same host.
+
+The private key must be readable by nginx inside the container (uid 101), so
+`chmod 640` with group `101` — a `600` key owned by root makes the first sync
+fail with `cannot load certificate key ... Permission denied`. The upstream in
+`proxy_pass` is resolved **inside** the container: `127.0.0.1` there is the WAF
+container itself, not the host. Use an address reachable from the container
+(the docker bridge gateway, the site's real IP, or a hostname that resolves in
+the container), otherwise every proxied request answers 502.
 
 There are four things to get right:
 
@@ -190,7 +198,7 @@ set -e
 SRC=/etc/letsencrypt/live/example.com
 DST=/opt/waf-prod/tls
 install -m 644 "$SRC/fullchain.pem" "$DST/fullchain.pem"
-install -m 600 "$SRC/privkey.pem"   "$DST/privkey.pem"
+install -m 640 -g 101 "$SRC/privkey.pem" "$DST/privkey.pem"
 docker exec waf-prod-waf-nginx-1 nginx -t
 docker exec waf-prod-waf-nginx-1 nginx -s reload
 ```
